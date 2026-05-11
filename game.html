@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Neon-Byte Angler: Sonic Rewards</title>
+    <style>
+        :root {
+            --neon-cyan: #00f3ff; --neon-pink: #ff00ff; --neon-green: #39ff14;
+            --gold: #ffd700; --silver: #e0e0e0; --bronze: #cd7f32;
+        }
+        body {
+            margin: 0; background: #010105; color: white;
+            font-family: 'Courier New', monospace;
+            display: flex; justify-content: center; align-items: center;
+            height: 100vh; overflow: hidden;
+        }
+        #game-wrapper { position: relative; border: 4px solid var(--neon-cyan); background: #02020a; }
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; padding: 15px;
+            box-sizing: border-box; pointer-events: none;
+            display: flex; justify-content: space-between; z-index: 10;
+        }
+        .timer-container { width: 200px; height: 12px; background: #111; border: 1px solid var(--neon-cyan); border-radius: 6px; }
+        #timer-bar { height: 100%; width: 100%; background: var(--neon-green); transition: width 0.3s; }
+        .overlay {
+            position: absolute; inset: 0; background: rgba(0, 0, 0, 0.95);
+            display: none; flex-direction: column; justify-content: center;
+            align-items: center; z-index: 100; text-align: center;
+        }
+        button {
+            background: none; border: 2px solid var(--gold);
+            color: var(--gold); padding: 12px 35px; font-size: 1.2rem;
+            font-family: inherit; cursor: pointer; margin: 20px;
+        }
+        button:hover { background: var(--gold); color: black; box-shadow: 0 0 30px var(--gold); }
+        .reward-icon { font-size: 6rem; animation: pulse 1s infinite alternate; }
+        @keyframes pulse { from { transform: scale(1); filter: drop-shadow(0 0 10px white); } to { transform: scale(1.2); filter: drop-shadow(0 0 30px gold); } }
+    </style>
+</head>
+<body>
+
+<div id="game-wrapper">
+    <div id="ui-layer">
+        <div>LEVEL: <span id="level-val" style="color:var(--neon-pink)">1</span>/10<br>
+             DATA: <span id="score" style="color:var(--neon-green)">0</span> / <span id="goal-val">150</span></div>
+        <div style="text-align: right;">
+            <div class="timer-container"><div id="timer-bar"></div></div>
+            <small>CLICK SCREEN TO ENABLE AUDIO</small>
+        </div>
+    </div>
+
+    <!-- Win Screen -->
+    <div id="level-win" class="overlay">
+        <h1 id="win-tier-text" style="color:var(--gold)">TIER REWARD</h1>
+        <div id="reward-visual" class="reward-icon">🎁</div>
+        <p id="reward-desc">You received a Bronze Gift!</p>
+        <button onclick="advance()">COLLECT & CONTINUE</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+</div>
+
+<script>
+    // Audio Context Setup
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playTone(freq, type, duration) {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+    }
+
+    function playWinSound() {
+        const notes = [261, 329, 392, 523]; // C Major arpeggio
+        notes.forEach((f, i) => setTimeout(() => playTone(f + (level * 20), 'triangle', 0.5), i * 150));
+    }
+
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = 1000; canvas.height = 600;
+
+    let score, level = 1, timeLeft, gameActive, fishes, hookState = 'idle';
+    const boat = { x: 450, y: 50, w: 110, h: 30 };
+    const hook = { x: 0, y: 80, attached: null };
+    const keys = {};
+
+    window.addEventListener('keydown', e => keys[e.code] = true);
+    window.addEventListener('keyup', e => keys[e.code] = false);
+
+    function startLevel() {
+        score = 0; timeLeft = 100; fishes = [];
+        hookState = 'idle'; hook.attached = null;
+        document.getElementById('level-win').style.display = 'none';
+        gameActive = true;
+    }
+
+    function getReward(lvl) {
+        if (lvl <= 3) return { icon: "🎁", text: "BRONZE GIFT", desc: "Common data packet found.", color: "var(--bronze)" };
+        if (lvl <= 7) return { icon: "💎", text: "SILVER DATA CORE", desc: "Encrypted rare loot secured!", color: "var(--silver)" };
+        if (lvl <= 9) return { icon: "🏆", text: "GOLDEN ARTIFACT", desc: "Legendary sector fragment!", color: "var(--gold)" };
+        return { icon: "👑", text: "ANGLER CROWN", desc: "YOU ARE THE MASTER OF THE SEAS!", color: "cyan" };
+    }
+
+    function update() {
+        if (!gameActive) return;
+
+        // Difficulty Logic
+        let drain = (level <= 5) ? 0.05 : 0.05 + (level - 5) * 0.1;
+        let goal = (level <= 5) ? 100 + (level * 50) : 400 + (level - 5) * 200;
+        let speedMult = (level <= 5) ? 0.5 + (level * 0.1) : 1.0 + (level - 5) * 0.6;
+
+        timeLeft -= drain;
+        if (timeLeft <= 0) { alert("Time Out!"); level = 1; startLevel(); return; }
+
+        if (score >= goal) {
+            gameActive = false;
+            playWinSound();
+            const reward = getReward(level);
+            document.getElementById('win-tier-text').innerText = reward.text;
+            document.getElementById('win-tier-text').style.color = reward.color;
+            document.getElementById('reward-visual').innerText = reward.icon;
+            document.getElementById('reward-desc').innerText = reward.desc;
+            document.getElementById('level-win').style.display = 'flex';
+            return;
+        }
+
+        // Boat movement
+        if (keys['ArrowLeft'] && boat.x > 0) boat.x -= 15;
+        if (keys['ArrowRight'] && boat.x < canvas.width - boat.w) boat.x += 15;
+        if (keys['Space'] && hookState === 'idle') { hookState = 'dropping'; hook.x = boat.x + 55; hook.y = 80; }
+
+        // Hook Logic
+        if (hookState === 'dropping') {
+            hook.y += 20;
+            if (hook.y > 570) hookState = 'reeling';
+        } else if (hookState === 'reeling') {
+            hook.y -= 25;
+            if (hook.y <= 80) {
+                if (hook.attached) {
+                    score += hook.attached.points;
+                    timeLeft = Math.min(100, timeLeft + 10);
+                    playTone(600, 'sine', 0.1); // Catch sound
+                    hook.attached = null;
+                }
+                hookState = 'idle';
+            }
+        }
+
+        // Fish Spawning
+        if (Math.random() < 0.02 + (level * 0.005)) {
+            const isLeft = Math.random() > 0.5;
+            fishes.push({
+                x: isLeft ? -50 : 1050, y: 200 + Math.random() * 350,
+                vx: (2 + Math.random() * 2) * speedMult * (isLeft ? 1 : -1),
+                size: 20, color: level > 7 ? 'var(--neon-pink)' : 'var(--neon-cyan)', points: 50
+            });
+        }
+
+        fishes.forEach((f, i) => {
+            f.x += f.vx;
+            if (hookState === 'dropping' && !hook.attached) {
+                if (Math.hypot(hook.x - f.x, hook.y - f.y) < 30) {
+                    hook.attached = f; hookState = 'reeling'; fishes.splice(i, 1);
+                }
+            }
+        });
+
+        document.getElementById('score').innerText = score;
+        document.getElementById('goal-val').innerText = goal;
+        document.getElementById('level-val').innerText = level;
+        document.getElementById('timer-bar').style.width = timeLeft + '%';
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = '#114466'; ctx.strokeRect(0, 80, canvas.width, 1);
+        
+        // Boat & Man
+        ctx.fillStyle = '#222'; ctx.fillRect(boat.x, boat.y, boat.w, boat.h);
+        ctx.fillStyle = '#ffdbac'; ctx.fillRect(boat.x + 45, boat.y - 15, 12, 15);
+        
+        // Hook
+        if (hookState !== 'idle') {
+            ctx.strokeStyle = 'white'; ctx.beginPath(); ctx.moveTo(hook.x, 80); ctx.lineTo(hook.x, hook.y); ctx.stroke();
+            ctx.fillStyle = 'gold'; ctx.fillRect(hook.x - 5, hook.y, 10, 15);
+        }
+
+        // Fish
+        fishes.concat(hook.attached ? [hook.attached] : []).forEach(f => {
+            ctx.save(); ctx.translate(f.x, f.y); if(f.vx < 0) ctx.scale(-1, 1);
+            ctx.fillStyle = f.color; ctx.beginPath(); ctx.ellipse(0, 0, 20, 12, 0, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.moveTo(-20, 0); ctx.lineTo(-30, -10); ctx.lineTo(-30, 10); ctx.fill();
+            ctx.restore();
+        });
+
+        if (gameActive) requestAnimationFrame(() => { update(); draw(); });
+    }
+
+    function advance() { level++; startLevel(); draw(); }
+    
+    // Start Game
+    window.onclick = () => { if (audioCtx.state === 'suspended') audioCtx.resume(); };
+    startLevel();
+    draw();
+</script>
+</body>
+</html>s
